@@ -1,3 +1,8 @@
+variable "my_ip" {
+    description = "Meu IP Público para liberar SSH"
+    type        = string
+}
+
 provider "aws" {
     region = "us-east-1"
 }
@@ -22,7 +27,7 @@ data "aws_ami" "ubuntu" {
 
 # chave SSH:
 # gerar: ssh-keygen -t ed25519 -f %USERPROFILE%\.ssh\todo-feira
-resource "aws_key_pair" "minha-chave" {
+resource "aws_key_pair" "minha_chave" {
     key_name   = "teste-chave"
     public_key = file(pathexpand("~/.ssh/todo-feira.pub"))
 }
@@ -35,7 +40,7 @@ resource "aws_security_group" "ssh" {
         from_port   = 22
         to_port     = 22
         protocol    = "tcp"
-        cidr_blocks = ["SEU.IP.AQUI/32"]
+        cidr_blocks = ["${var.my_ip}/32"]
     }
 
     egress {
@@ -44,12 +49,14 @@ resource "aws_security_group" "ssh" {
         protocol    = "-1"
         cidr_blocks = ["0.0.0.0/0"]
     }
+
+
 }
 
 # A maquina
 resource "aws_instance" "teste" {
     ami                    = data.aws_ami.ubuntu.id
-    intance_type           = "t3.micro"
+    instance_type           = "t3.micro"
     key_name               = aws_key_pair.minha_chave.key_name
     vpc_security_group_ids = [aws_security_group.ssh.id]
 
