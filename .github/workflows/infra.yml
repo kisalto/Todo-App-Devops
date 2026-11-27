@@ -1,7 +1,14 @@
 name: Infra ToDo App (Terraform + Ansible)
 
-# Execução manual com parâmetros (PM-04 3.1): aba Actions -> "Run workflow".
 on:
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - "ansible/**"
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/**"
   workflow_dispatch:
     inputs:
       action:
@@ -28,9 +35,9 @@ on:
         type: string
         default: todo-app
       docker_tag:
-        description: "Versão das imagens (ex.: v1.0.1). Outra tag = atualização ou rollback"
+        description: "Versão das imagens (ex.: v1.0.1). Vazio = sha-<commit>. Outra tag = atualização ou rollback"
         type: string
-        default: v1.0.1
+        default: ""
       update_os:
         description: "Aplicar atualizações do sistema operacional"
         type: boolean
@@ -44,7 +51,6 @@ on:
         type: boolean
         default: false
 
-# Nunca dois runs ao mesmo tempo mexendo na mesma infraestrutura
 concurrency:
   group: infra-todoapp
   cancel-in-progress: false
@@ -56,30 +62,36 @@ env:
   AWS_REGION: us-east-1
   TF_IN_AUTOMATION: "true"
   ANSIBLE_FORCE_COLOR: "true"
-  # Parâmetros passados como variáveis de ambiente (evita injeção de comandos
-  # ao interpolar texto digitado pelo usuário direto no shell)
-  TF_VAR_environment: ${{ inputs.environment }}
-  TF_VAR_instance_name: ${{ inputs.instance_name }}
-  TF_VAR_app_instance_type: ${{ inputs.instance_type }}
+  ACTION: ${{ inputs.action || 'apply' }}
+  TF_VAR_environment: ${{ inputs.environment || 'dev' }}
+  TF_VAR_instance_name: ${{ inputs.instance_name || 'todoapp' }}
+  TF_VAR_app_instance_type: ${{ inputs.instance_type || 't3.micro' }}
   TF_VAR_my_ip: ${{ vars.ADMIN_IP_CIDR }}
-  IN_DOCKER_IMAGE: ${{ inputs.docker_image }}
+  IN_DOCKER_IMAGE: ${{ inputs.docker_image || 'todo-app' }}
   IN_DOCKER_TAG: ${{ inputs.docker_tag }}
-  IN_UPDATE_OS: ${{ inputs.update_os }}
-  IN_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
-  IN_RUN_BACKUP: ${{ inputs.run_backup }}
+  IN_UPDATE_OS: ${{ inputs.update_os || false }}
+  IN_EXTRA_PACKAGES: ${{ inputs.extra_packages || 'curl,git,unzip' }}
+  IN_RUN_BACKUP: ${{ inputs.run_backup || false }}
 
 jobs:
   infra:
-    name: ${{ inputs.action }} (${{ inputs.environment }})
+    name: ${{ inputs.action || 'apply' }} (${{ inputs.environment || 'dev' }}) · ${{ github.event_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
       run:
-        shell: bash   # bash do Actions já roda com -e: qualquer erro interrompe o job
+        shell: bash
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Definir versão da imagem
+        run: |
+          # Sem tag informada (push ou campo vazio): versão = commit
+          if [ -z "$IN_DOCKER_TAG" ]; then
+            echo "IN_DOCKER_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
 
       - name: Credenciais AWS (GitHub Secrets)
         uses: aws-actions/configure-aws-credentials@v4
@@ -92,7 +104,7 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.14.0"
-          terraform_wrapper: false   # permite ler "terraform output -raw" nos passos seguintes
+          terraform_wrapper: false 
 
       # ---------------- Terraform ----------------
       - name: terraform fmt (aviso)
@@ -108,26 +120,23 @@ jobs:
         run: terraform validate
 
       - name: terraform plan
-        if: inputs.action != 'destroy'
+        if: env.ACTION != 'destroy'
         working-directory: terraform
         run: terraform plan -input=false -out=tfplan
 
       - name: terraform apply
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         working-directory: terraform
         run: terraform apply -input=false tfplan
 
       - name: terraform destroy
-        if: inputs.action == 'destroy'
+        if: env.ACTION == 'destroy'
         working-directory: terraform
         run: terraform destroy -input=false -auto-approve
 
       # ---------------- Acesso SSH temporário do runner ----------------
-      # O IP do runner muda a cada execução. Em vez de colocá-lo no Terraform
-      # (o que quebraria o "No changes"), a regra é criada só durante o job
-      # e removida no final, mesmo se algo falhar.
       - name: Liberar SSH para o IP do runner
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         id: runner_ip
         run: |
           IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
@@ -144,13 +153,13 @@ jobs:
 
       # ---------------- Ansible ----------------
       - name: Instalar Ansible
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         run: |
           pipx install --include-deps ansible
           ansible-galaxy collection install -r ansible/requirements.yml
 
       - name: Chave SSH (GitHub Secret)
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
@@ -159,18 +168,18 @@ jobs:
           chmod 600 ~/.ssh/todoapp-key.pem
 
       - name: Gerar inventário a partir dos outputs do Terraform
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         run: |
           bash ./ansible/gerar-inventario.sh ~/.ssh/todoapp-key.pem
           cat ansible/inventory/hosts.ini
 
       - name: Aguardar SSH das VMs
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         working-directory: ansible
         run: ansible all -m ansible.builtin.wait_for_connection -a "timeout=300"
 
       - name: ansible-playbook
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         working-directory: ansible
         env:
           MONGO_ROOT_PASSWORD: ${{ secrets.MONGO_ROOT_PASSWORD }}
@@ -187,7 +196,7 @@ jobs:
             -e backup_bucket="$(terraform -chdir=../terraform output -raw backup_bucket)"
 
       - name: Resumo
-        if: inputs.action == 'apply'
+        if: env.ACTION == 'apply'
         run: |
           {
             echo "### ToDo App"
