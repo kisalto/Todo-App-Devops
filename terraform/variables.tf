@@ -1,3 +1,19 @@
+variable "environment" {
+  type = string
+  description = "Ambiente de destino (dev, homolog, prod)"
+  default = "dev"
+  validation {
+    condition = contains(["dev", "homolog", "prod"], var.environment)
+    error_message = "Use dev, homolog ou prod."
+  }
+}
+
+variable "instance_name" {
+  type = string
+  description = "Prefixo do nome das VMs (tag Name)"
+  default = "todoapp"
+}
+
 variable "region" {
   type    = string
   default = "us-east-1"

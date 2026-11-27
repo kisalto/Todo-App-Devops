@@ -1,0 +1,211 @@
+name: Infra ToDo App (Terraform + Ansible)
+
+# Execução manual com parâmetros (PM-04 3.1): aba Actions -> "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan = só mostra; apply = cria/atualiza e configura; destroy = remove tudo"
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      environment:
+        description: "Ambiente de destino"
+        type: choice
+        options: [dev, homolog, prod]
+        default: dev
+      instance_name:
+        description: "Prefixo do nome das VMs"
+        type: string
+        default: todoapp
+      instance_type:
+        description: "Tamanho da VM da aplicação"
+        type: choice
+        options: [t3.micro, t3.small, t3.medium]
+        default: t3.small
+      docker_image:
+        description: "Prefixo das imagens (vira <prefixo>-backend e <prefixo>-frontend)"
+        type: string
+        default: todo-app
+      docker_tag:
+        description: "Versão das imagens (ex.: v1.0.1). Outra tag = atualização ou rollback"
+        type: string
+        default: v1.0.1
+      update_os:
+        description: "Aplicar atualizações do sistema operacional"
+        type: boolean
+        default: false
+      extra_packages:
+        description: "Pacotes adicionais, separados por vírgula"
+        type: string
+        default: "curl,git,unzip"
+      run_backup:
+        description: "Executar backup do MongoDB para o S3 ao final"
+        type: boolean
+        default: false
+
+# Nunca dois runs ao mesmo tempo mexendo na mesma infraestrutura
+concurrency:
+  group: infra-todoapp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  TF_IN_AUTOMATION: "true"
+  ANSIBLE_FORCE_COLOR: "true"
+  # Parâmetros passados como variáveis de ambiente (evita injeção de comandos
+  # ao interpolar texto digitado pelo usuário direto no shell)
+  TF_VAR_environment: ${{ inputs.environment }}
+  TF_VAR_instance_name: ${{ inputs.instance_name }}
+  TF_VAR_app_instance_type: ${{ inputs.instance_type }}
+  TF_VAR_my_ip: ${{ vars.ADMIN_IP_CIDR }}
+  IN_DOCKER_IMAGE: ${{ inputs.docker_image }}
+  IN_DOCKER_TAG: ${{ inputs.docker_tag }}
+  IN_UPDATE_OS: ${{ inputs.update_os }}
+  IN_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+  IN_RUN_BACKUP: ${{ inputs.run_backup }}
+
+jobs:
+  infra:
+    name: ${{ inputs.action }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash   # bash do Actions já roda com -e: qualquer erro interrompe o job
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Credenciais AWS (GitHub Secrets)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.0"
+          terraform_wrapper: false   # permite ler "terraform output -raw" nos passos seguintes
+
+      # ---------------- Terraform ----------------
+      - name: terraform fmt (aviso)
+        working-directory: terraform
+        run: terraform fmt -check -recursive || echo "::warning::Arquivos Terraform fora do padrão do terraform fmt"
+
+      - name: terraform init (state remoto no S3)
+        working-directory: terraform
+        run: terraform init -input=false
+
+      - name: terraform validate
+        working-directory: terraform
+        run: terraform validate
+
+      - name: terraform plan
+        if: inputs.action != 'destroy'
+        working-directory: terraform
+        run: terraform plan -input=false -out=tfplan
+
+      - name: terraform apply
+        if: inputs.action == 'apply'
+        working-directory: terraform
+        run: terraform apply -input=false tfplan
+
+      - name: terraform destroy
+        if: inputs.action == 'destroy'
+        working-directory: terraform
+        run: terraform destroy -input=false -auto-approve
+
+      # ---------------- Acesso SSH temporário do runner ----------------
+      # O IP do runner muda a cada execução. Em vez de colocá-lo no Terraform
+      # (o que quebraria o "No changes"), a regra é criada só durante o job
+      # e removida no final, mesmo se algo falhar.
+      - name: Liberar SSH para o IP do runner
+        if: inputs.action == 'apply'
+        id: runner_ip
+        run: |
+          IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+          echo "ip=$IP" >> "$GITHUB_OUTPUT"
+          for SG in todoapp-app-sg todoapp-db-sg; do
+            ID="$(aws ec2 describe-security-groups --filters Name=group-name,Values=$SG \
+                  --query 'SecurityGroups[0].GroupId' --output text)"
+            aws ec2 authorize-security-group-ingress --group-id "$ID" \
+              --protocol tcp --port 22 --cidr "$IP/32" \
+              --tag-specifications "ResourceType=security-group-rule,Tags=[{Key=Name,Value=github-runner-temp}]" \
+              >/dev/null
+            echo "SSH liberado em $SG para o runner"
+          done
+
+      # ---------------- Ansible ----------------
+      - name: Instalar Ansible
+        if: inputs.action == 'apply'
+        run: |
+          pipx install --include-deps ansible
+          ansible-galaxy collection install -r ansible/requirements.yml
+
+      - name: Chave SSH (GitHub Secret)
+        if: inputs.action == 'apply'
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/todoapp-key.pem
+          chmod 600 ~/.ssh/todoapp-key.pem
+
+      - name: Gerar inventário a partir dos outputs do Terraform
+        if: inputs.action == 'apply'
+        run: |
+          bash ./ansible/gerar-inventario.sh ~/.ssh/todoapp-key.pem
+          cat ansible/inventory/hosts.ini
+
+      - name: Aguardar SSH das VMs
+        if: inputs.action == 'apply'
+        working-directory: ansible
+        run: ansible all -m ansible.builtin.wait_for_connection -a "timeout=300"
+
+      - name: ansible-playbook
+        if: inputs.action == 'apply'
+        working-directory: ansible
+        env:
+          MONGO_ROOT_PASSWORD: ${{ secrets.MONGO_ROOT_PASSWORD }}
+          MONGO_APP_PASSWORD: ${{ secrets.MONGO_APP_PASSWORD }}
+        run: |
+          ansible-playbook playbook.yml \
+            -e environment_name="$TF_VAR_environment" \
+            -e docker_image="$IN_DOCKER_IMAGE" \
+            -e docker_tag="$IN_DOCKER_TAG" \
+            -e update_os="$IN_UPDATE_OS" \
+            -e extra_packages="$IN_EXTRA_PACKAGES" \
+            -e run_backup_now="$IN_RUN_BACKUP" \
+            -e app_git_ref="$GITHUB_SHA" \
+            -e backup_bucket="$(terraform -chdir=../terraform output -raw backup_bucket)"
+
+      - name: Resumo
+        if: inputs.action == 'apply'
+        run: |
+          {
+            echo "### ToDo App"
+            echo "- URL: $(terraform -chdir=terraform output -raw app_url_https_sslip)"
+            echo "- Versão: \`$IN_DOCKER_TAG\` (commit \`${GITHUB_SHA::7}\`)"
+            echo "- Ambiente: \`$TF_VAR_environment\` · VM app: \`$TF_VAR_app_instance_type\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remover SSH temporário do runner
+        if: always() && steps.runner_ip.outputs.ip != ''
+        env:
+          RUNNER_IP: ${{ steps.runner_ip.outputs.ip }}
+        run: |
+          IP="$RUNNER_IP"
+          for SG in todoapp-app-sg todoapp-db-sg; do
+            ID="$(aws ec2 describe-security-groups --filters Name=group-name,Values=$SG \
+                  --query 'SecurityGroups[0].GroupId' --output text)"
+            aws ec2 revoke-security-group-ingress --group-id "$ID" \
+              --protocol tcp --port 22 --cidr "$IP/32" >/dev/null || true
+          done
+          echo "Regras temporárias removidas"

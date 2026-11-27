@@ -216,7 +216,14 @@ resource "aws_instance" "app" {
     volume_type = "gp3"
     encrypted   = true
   }
-  tags = { Name = "${var.project_name}-app" }
+  tags = { 
+    Name        = "${var.instance_name}-app"
+    Environment = var.environment
+  }
+
+  lifecycle {
+    ignore_changes = [ ami ]
+  }
 }
 
 resource "aws_instance" "db" {
@@ -235,7 +242,14 @@ resource "aws_instance" "db" {
     volume_type = "gp3"
     encrypted   = true
   }
-  tags = { Name = "${var.project_name}-db" }
+  tags = { 
+    Name        = "${var.instance_name}-db"
+    Environment = var.environment
+  }
+
+  lifecycle {
+    ignore_changes = [ ami ]
+  }
 }
 
 # ---------- Disco persistente do Mongo ----------
