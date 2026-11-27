@@ -164,8 +164,11 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/todoapp-key.pem
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/todoapp-key.pem
           chmod 600 ~/.ssh/todoapp-key.pem
+          # Falha na hora, com mensagem clara, se a chave do Secret estiver inválida
+          ssh-keygen -y -f ~/.ssh/todoapp-key.pem > /dev/null \
+            || { echo "::error::SSH_PRIVATE_KEY inválida: regrave o Secret a partir do .pem"; exit 1; }
 
       - name: Gerar inventário a partir dos outputs do Terraform
         if: env.ACTION == 'apply'
