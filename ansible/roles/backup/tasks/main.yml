@@ -1,0 +1,49 @@
+---
+- name: Exigir o nome do bucket de backup (output do Terraform)
+  ansible.builtin.assert:
+    that: backup_bucket | length > 0
+    fail_msg: "Passe -e backup_bucket=$(terraform output -raw backup_bucket)"
+
+# awscli via apt existe no Ubuntu 22.04 (AMI do Terraform). No 24.04 ele saiu do apt.
+- name: Instalar AWS CLI
+  ansible.builtin.apt:
+    name: awscli
+    state: present
+
+- name: Instalar scripts de backup e de teste de restauração
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/usr/local/bin/{{ item }}"
+    mode: "0750"
+  loop:
+    - mongo-backup.sh
+    - mongo-restore-test.sh
+
+- name: Agendar backup automático (REQ-04)
+  ansible.builtin.cron:
+    name: "backup mongo todo-app"
+    minute: "0"
+    hour: "{{ backup_cron_hour }}"
+    job: "/usr/local/bin/mongo-backup.sh >> /var/log/mongo-backup.log 2>&1"
+
+- name: Executar backup agora (rotina manual da pipeline)
+  ansible.builtin.command: /usr/local/bin/mongo-backup.sh
+  when: run_backup_now | bool
+  register: backup_out
+  changed_when: true
+
+- name: Mostrar destino do backup
+  ansible.builtin.debug:
+    var: backup_out.stdout_lines
+  when: run_backup_now | bool
+
+- name: Testar restauração em banco isolado (ACE-07)
+  ansible.builtin.command: "/usr/local/bin/mongo-restore-test.sh {{ restore_object }}"
+  when: run_restore_test | bool
+  register: restore_out
+  changed_when: true
+
+- name: Mostrar resultado da restauração
+  ansible.builtin.debug:
+    var: restore_out.stdout_lines
+  when: run_restore_test | bool

@@ -1,0 +1,25 @@
+---
+app_dir: /opt/todo
+app_src_dir: /opt/todo/src
+app_network: todo-net
+
+backend_image: "{{ docker_image }}-backend"
+frontend_image: "{{ docker_image }}-frontend"
+
+caddy_image: caddy
+caddy_image_tag: "2.8"
+
+# Domínio gratuito, igual ao output app_url_https_sslip do Terraform:
+# 203.0.113.10 -> 203-0-113-10.sslip.io
+app_domain: "{{ ansible_host | replace('.', '-') }}.sslip.io"
+app_url: "{{ 'https://' ~ app_domain if enable_https | bool else 'http://' ~ ansible_host }}"
+
+# Swap para o build do React caber na t3.micro (1 GiB de RAM)
+swap_file: /swapfile
+swap_size_mb: 2048
+
+# URI da API: usuário próprio da app + IP PRIVADO do banco (REQ-02/REQ-03).
+# Senha codificada para não quebrar a URI com caracteres especiais.
+mongo_app_password_enc: "{{ mongo_app_password | urlencode | replace('/', '%2F') }}"
+mongo_uri: >-
+  mongodb://{{ mongo_app_user }}:{{ mongo_app_password_enc }}@{{ db_private_ip }}:27017/{{ mongo_db_name }}?authSource={{ mongo_db_name }}

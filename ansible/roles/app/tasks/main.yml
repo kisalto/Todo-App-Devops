@@ -1,0 +1,121 @@
+---
+- name: Garantir swap para o build
+  ansible.builtin.include_tasks: swap.yml
+
+- name: Instalar git
+  ansible.builtin.apt:
+    name: git
+    state: present
+
+- name: Criar diretório da aplicação
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    mode: "0755"
+
+# Baixa o código na versão pedida. Só marca "changed" se o commit mudou.
+- name: Baixar o código do repositório (app_git_ref)
+  ansible.builtin.git:
+    repo: "{{ app_repo_url }}"
+    dest: "{{ app_src_dir }}"
+    version: "{{ app_git_ref }}"
+    force: true
+
+# Constrói as imagens com os Dockerfiles do repositório.
+# Se a imagem com essa docker_tag já existe, não reconstrói (idempotente).
+# Para publicar uma versão nova: rode com outra docker_tag.
+- name: Construir imagens da aplicação na versão docker_tag
+  community.docker.docker_image:
+    name: "{{ item.image }}"
+    tag: "{{ docker_tag }}"
+    source: build
+    build:
+      path: "{{ app_src_dir }}/{{ item.dir }}"
+      pull: true
+  loop:
+    - { image: "{{ backend_image }}", dir: backend }
+    - { image: "{{ frontend_image }}", dir: frontend }
+  loop_control:
+    label: "{{ item.image }}:{{ docker_tag }}"
+
+- name: Baixar imagem do Caddy
+  community.docker.docker_image:
+    name: "{{ caddy_image }}"
+    tag: "{{ caddy_image_tag }}"
+    source: pull
+
+- name: Criar rede Docker interna
+  community.docker.docker_network:
+    name: "{{ app_network }}"
+
+# Nome "backend" é obrigatório: é o host usado no proxy_pass do nginx.conf
+- name: Executar a API
+  community.docker.docker_container:
+    name: backend
+    image: "{{ backend_image }}:{{ docker_tag }}"
+    state: started
+    restart_policy: unless-stopped
+    networks:
+      - name: "{{ app_network }}"
+    env:
+      MONGO_URI: "{{ mongo_uri }}"
+    # /todos consulta o banco, então também valida a conexão API -> Mongo (REQ-06)
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5000/todos"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+  no_log: true    # a MONGO_URI contém a senha
+
+- name: Executar o frontend (Nginx + React)
+  community.docker.docker_container:
+    name: frontend
+    image: "{{ frontend_image }}:{{ docker_tag }}"
+    state: started
+    restart_policy: unless-stopped
+    networks:
+      - name: "{{ app_network }}"
+    # Sem published_ports: só o Caddy fica exposto na internet
+
+- name: Gerar Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ app_dir }}/Caddyfile"
+    mode: "0644"
+  notify: Reiniciar Caddy
+
+- name: Executar o Caddy (entrada pública nas portas 80/443)
+  community.docker.docker_container:
+    name: caddy
+    image: "{{ caddy_image }}:{{ caddy_image_tag }}"
+    state: started
+    restart_policy: unless-stopped
+    published_ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - name: "{{ app_network }}"
+    volumes:
+      - "{{ app_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro"
+      - caddy_data:/data        # certificados sobrevivem a recriações
+      - caddy_config:/config
+
+- name: Aplicar handlers pendentes antes do teste de saúde
+  ansible.builtin.meta: flush_handlers
+
+# Teste de ponta a ponta: internet -> Caddy -> Nginx -> API -> MongoDB
+- name: Verificar a aplicação pela URL pública
+  ansible.builtin.uri:
+    url: "{{ app_url }}/todos"
+    status_code: 200
+  register: health
+  until: health.status == 200
+  retries: 12
+  delay: 10
+  delegate_to: localhost
+  become: false
+
+- name: URL publicada
+  ansible.builtin.debug:
+    msg: "ToDo App no ar em {{ app_url }}  (versão {{ docker_tag }}, código {{ app_git_ref }})"

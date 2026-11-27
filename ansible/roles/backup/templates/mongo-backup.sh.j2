@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Backup do banco para o S3 (bucket criado pelo Terraform).
+# A VM usa a IAM role do Terraform, então não há chave de acesso aqui.
+set -euo pipefail
+TS=$(date +%Y%m%d-%H%M%S)
+DEST="s3://{{ backup_bucket }}/mongo/{{ mongo_db_name }}-${TS}.archive.gz"
+
+docker exec {{ mongo_container_name }} sh -c \
+  'mongodump --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" \
+   --authenticationDatabase admin --db {{ mongo_db_name }} --archive --gzip --quiet' \
+  | aws s3 cp - "$DEST" --region {{ aws_region | default('us-east-1') }} --only-show-errors
+
+echo "Backup enviado para $DEST"

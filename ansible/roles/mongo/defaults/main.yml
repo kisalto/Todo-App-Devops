@@ -1,0 +1,4 @@
+---
+mongo_image: mongo
+mongo_image_tag: "7.0"          # tag fixa em vez de latest
+mongo_init_dir: /opt/todo/mongo-init

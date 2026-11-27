@@ -1,0 +1,6 @@
+---
+- name: Reiniciar Caddy
+  community.docker.docker_container:
+    name: caddy
+    state: started
+    restart: true

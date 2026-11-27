@@ -1,0 +1,12 @@
+---
+# extra_packages pode chegar como string "curl, git" (pipeline) ou lista (YAML)
+- name: Normalizar a lista de pacotes extras
+  ansible.builtin.set_fact:
+    extra_packages_list: >-
+      {{ (extra_packages.split(',') if extra_packages is string else extra_packages)
+         | map('trim') | select | list }}
+
+- name: Instalar pacotes base e extras
+  ansible.builtin.apt:
+    name: "{{ base_packages + extra_packages_list }}"
+    state: present

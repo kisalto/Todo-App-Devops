@@ -1,0 +1,22 @@
+---
+# Formata o disco SÓ se ele ainda não tiver sistema de arquivos.
+# Sem force=true, o módulo nunca reformata: reexecutar não apaga as tarefas.
+- name: Criar sistema de arquivos no disco do Mongo (apenas se vazio)
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ mongo_device }}"
+
+- name: Montar o disco persistente e registrar no fstab
+  ansible.posix.mount:
+    path: "{{ mongo_data_dir }}"
+    src: "{{ mongo_device }}"
+    fstype: ext4
+    opts: defaults,nofail
+    state: mounted
+
+- name: Dono do diretório = usuário mongodb da imagem oficial (uid 999)
+  ansible.builtin.file:
+    path: "{{ mongo_data_dir }}"
+    owner: "999"
+    group: "999"
+    mode: "0750"

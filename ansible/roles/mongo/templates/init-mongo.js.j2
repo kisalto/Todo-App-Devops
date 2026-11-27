@@ -1,0 +1,19 @@
+// Gerado pelo Ansible a partir de banco-de-dados/init-mongo.js.
+// O Mongo só executa este script quando o diretório de dados está VAZIO
+// (primeira criação). Reiniciar ou atualizar não roda de novo.
+db = db.getSiblingDB('{{ mongo_db_name }}');
+
+// Usuário próprio da aplicação (REQ-03): só lê e grava neste banco.
+db.createUser({
+  user: '{{ mongo_app_user }}',
+  pwd: '{{ mongo_app_password }}',
+  roles: [{ role: 'readWrite', db: '{{ mongo_db_name }}' }]
+});
+
+db.createCollection('todos');
+
+db.todos.insertMany([
+  { text: "Laércio é um excelente professor", completed: false },
+  { text: "Estudar Cloud", completed: true },
+  { text: "Fazer exercícios da UA", completed: false },
+]);

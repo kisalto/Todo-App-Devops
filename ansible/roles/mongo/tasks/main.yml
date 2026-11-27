@@ -1,0 +1,67 @@
+---
+- name: Falhar cedo se os segredos do Mongo não foram passados
+  ansible.builtin.assert:
+    that:
+      - mongo_root_password | length > 0
+      - mongo_app_password | length > 0
+    fail_msg: "Defina MONGO_ROOT_PASSWORD e MONGO_APP_PASSWORD nos Secrets da pipeline."
+  no_log: true
+
+- name: Criar diretório do script de inicialização
+  ansible.builtin.file:
+    path: "{{ mongo_init_dir }}"
+    state: directory
+    owner: "999"
+    group: "999"
+    mode: "0750"
+
+- name: Gerar script de inicialização (usuário da app + dados de demonstração)
+  ansible.builtin.template:
+    src: init-mongo.js.j2
+    dest: "{{ mongo_init_dir }}/init-mongo.js"
+    owner: "999"
+    group: "999"
+    mode: "0640"
+  no_log: true    # o arquivo contém a senha do usuário da app
+
+- name: Baixar a imagem do MongoDB
+  community.docker.docker_image:
+    name: "{{ mongo_image }}"
+    tag: "{{ mongo_image_tag }}"
+    source: pull
+
+# O container só é recriado se imagem, variáveis ou volumes mudarem.
+# Os dados ficam no EBS montado em /data/mongo, então recriar o container
+# não perde as tarefas (ACE-05).
+- name: Executar o MongoDB
+  community.docker.docker_container:
+    name: "{{ mongo_container_name }}"
+    image: "{{ mongo_image }}:{{ mongo_image_tag }}"
+    state: started
+    restart_policy: unless-stopped
+    # Escuta apenas no IP privado da VM. Quem bloqueia o acesso externo
+    # de verdade é o security group "db" do Terraform (27017 só do SG app).
+    published_ports:
+      - "{{ ansible_default_ipv4.address }}:27017:27017"
+    env:
+      MONGO_INITDB_ROOT_USERNAME: "{{ mongo_root_user }}"
+      MONGO_INITDB_ROOT_PASSWORD: "{{ mongo_root_password }}"
+    volumes:
+      - "{{ mongo_data_dir }}:/data/db"
+      - "{{ mongo_init_dir }}:/docker-entrypoint-initdb.d:ro"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+  no_log: true    # esconde as variáveis de ambiente com senha
+
+- name: Aguardar o MongoDB ficar saudável
+  community.docker.docker_container_info:
+    name: "{{ mongo_container_name }}"
+  register: mongo_info
+  until: mongo_info.container.State.Health.Status == "healthy"
+  retries: 20
+  delay: 5
+  changed_when: false

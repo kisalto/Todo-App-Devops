@@ -1,0 +1,28 @@
+---
+- name: Verificar se o swap já existe
+  ansible.builtin.stat:
+    path: "{{ swap_file }}"
+  register: swap_stat
+
+- name: Criar arquivo de swap
+  ansible.builtin.command: "fallocate -l {{ swap_size_mb }}M {{ swap_file }}"
+  args:
+    creates: "{{ swap_file }}"
+
+- name: Proteger arquivo de swap
+  ansible.builtin.file:
+    path: "{{ swap_file }}"
+    mode: "0600"
+
+- name: Formatar e ativar swap (só na primeira vez)
+  ansible.builtin.shell: "mkswap {{ swap_file }} && swapon {{ swap_file }}"
+  when: not swap_stat.stat.exists
+  changed_when: true
+
+- name: Manter swap ativo após reinício
+  ansible.posix.mount:
+    path: none
+    src: "{{ swap_file }}"
+    fstype: swap
+    opts: sw
+    state: present

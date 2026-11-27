@@ -1,0 +1,5 @@
+---
+backup_cron_hour: "*/6"      # a cada 6 horas
+run_backup_now: false        # -e run_backup_now=true (rotina "backup" da pipeline)
+run_restore_test: false      # -e run_restore_test=true (ACE-07)
+restore_object: ""           # -e restore_object=mongo/todo-app-20261127-090000.archive.gz

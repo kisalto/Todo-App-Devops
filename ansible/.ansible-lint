@@ -1,0 +1,3 @@
+# Nomes curtos de variáveis por legibilidade no trabalho
+skip_list:
+  - var-naming[no-role-prefix]

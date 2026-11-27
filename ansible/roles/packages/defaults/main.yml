@@ -1,0 +1,8 @@
+---
+base_packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - jq
+  - netcat-openbsd    # usado na evidência do ACE-03 (nc -zv)
+  - python3-docker    # exigido pelos módulos community.docker

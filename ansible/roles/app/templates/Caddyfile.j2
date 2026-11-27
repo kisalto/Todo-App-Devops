@@ -1,0 +1,8 @@
+# Caddy na frente de tudo. Com domínio, emite e renova o certificado
+# Let's Encrypt sozinho (REQ-05). Todo o tráfego vai para o Nginx do
+# frontend, que já encaminha /todos e /todos/:id para o container
+# "backend" (frontend/nginx.conf do repositório).
+{{ app_domain if enable_https | bool else ':80' }} {
+    encode gzip
+    reverse_proxy frontend:80
+}

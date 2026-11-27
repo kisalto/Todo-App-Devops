@@ -1,0 +1,4 @@
+---
+# O Terraform anexa o EBS como /dev/sdf; em instâncias t3 (Nitro)
+# ele aparece dentro da VM como /dev/nvme1n1 (ver output mongo_volume_device).
+mongo_device: /dev/nvme1n1

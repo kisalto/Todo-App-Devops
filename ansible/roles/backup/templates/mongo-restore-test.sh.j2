@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Teste de restauração ISOLADO (ACE-07): restaura o backup em outro banco
+# ({{ mongo_db_name }}-restore-test), sem sobrescrever a lista da demonstração.
+# Uso: mongo-restore-test.sh mongo/todo-app-AAAAMMDD-HHMMSS.archive.gz
+set -euo pipefail
+OBJ="${1:?informe o objeto do S3}"
+
+aws s3 cp "s3://{{ backup_bucket }}/${OBJ}" - --region {{ aws_region | default('us-east-1') }} \
+  | docker exec -i {{ mongo_container_name }} sh -c \
+    'mongorestore --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" \
+     --authenticationDatabase admin --archive --gzip --drop --quiet \
+     --nsFrom "{{ mongo_db_name }}.*" --nsTo "{{ mongo_db_name }}-restore-test.*"'
+
+echo "Tarefas restauradas no banco de teste:"
+docker exec {{ mongo_container_name }} sh -c \
+  'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
+   --authenticationDatabase admin --eval "db.getSiblingDB(\"{{ mongo_db_name }}-restore-test\").todos.countDocuments()"'

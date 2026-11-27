@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------
+# Valores padrão. A pipeline sobrescreve com -e (extra vars),
+# que têm prioridade máxima no Ansible.
+# ---------------------------------------------------------------
+
+# Parâmetros do PM-04
+environment_name: dev            # -e environment_name=prod
+update_os: false                 # -e update_os=true
+extra_packages: ""               # -e extra_packages="curl,git,unzip"
+docker_image: todo-app           # prefixo local; vira todo-app-backend e todo-app-frontend
+docker_tag: v1.0.0               # -e docker_tag=v1.0.1  (versão das imagens construídas)
+
+# O repositório ainda não publica imagens em registry, então a VM da app
+# constrói as imagens com os Dockerfiles de backend/ e frontend/ do repo.
+app_repo_url: https://github.com/kisalto/Todo-App-Devops.git
+app_git_ref: main                # -e app_git_ref=<branch, tag ou commit>
+
+# HTTPS automático (Caddy + Let's Encrypt no domínio sslip.io).
+# Se o certificado falhar, rode com -e enable_https=false e documente como limitação.
+enable_https: true
+
+# Saídas do Terraform (terraform output -raw ...)
+backup_bucket: ""                # terraform output -raw backup_bucket
+aws_region: us-east-1
+
+# Segredos: vêm das variáveis de ambiente do job (GitHub Secrets).
+# Nunca escrever o valor aqui.
+mongo_root_user: root
+mongo_root_password: "{{ lookup('ansible.builtin.env', 'MONGO_ROOT_PASSWORD') }}"
+mongo_app_user: todo_app
+mongo_app_password: "{{ lookup('ansible.builtin.env', 'MONGO_APP_PASSWORD') }}"
+mongo_db_name: todo-app
+
+# Endereço privado do banco, lido do inventário
+db_private_ip: "{{ hostvars[groups['db'][0]].private_ip }}"
+
+# Compartilhadas entre roles (mongo_volume, mongo, backup)
+mongo_data_dir: /data/mongo
+mongo_container_name: mongo-todo

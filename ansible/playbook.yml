@@ -1,0 +1,25 @@
+---
+# Ordem: base em todas as VMs -> banco -> aplicação
+# (a API precisa do banco de pé para o health check passar)
+
+- name: Base comum (SO, pacotes, Docker)
+  hosts: all
+  become: true
+  roles:
+    - os_updates
+    - packages
+    - docker
+
+- name: VM do banco (MongoDB exclusivo)
+  hosts: db
+  become: true
+  roles:
+    - mongo_volume
+    - mongo
+    - backup
+
+- name: VM da aplicação (Caddy HTTPS + Nginx/React + API)
+  hosts: app
+  become: true
+  roles:
+    - app

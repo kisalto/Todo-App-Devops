@@ -1,0 +1,19 @@
+---
+# Docker do repositório do Ubuntu: simples e suficiente para a feira.
+# state: present = só instala se ainda não existir (idempotente).
+- name: Instalar Docker
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+
+- name: Garantir Docker ativo e iniciando com a VM
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Permitir que o usuário ubuntu use o Docker
+  ansible.builtin.user:
+    name: ubuntu
+    groups: docker
+    append: true

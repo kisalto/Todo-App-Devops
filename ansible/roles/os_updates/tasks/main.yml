@@ -1,0 +1,28 @@
+---
+# Sempre atualiza o cache (barato e idempotente: cache_valid_time evita
+# marcar "changed" toda hora). Upgrade só quando update_os=true.
+
+- name: Atualizar cache do apt
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Aplicar atualizações do sistema operacional
+  ansible.builtin.apt:
+    upgrade: dist
+    autoremove: true
+  when: update_os | bool
+  register: os_upgrade
+
+- name: Verificar se o kernel pediu reinício
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_flag
+  when: update_os | bool
+
+- name: Reiniciar a VM quando necessário
+  ansible.builtin.reboot:
+    reboot_timeout: 600
+  when:
+    - update_os | bool
+    - reboot_flag.stat.exists

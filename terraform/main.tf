@@ -10,7 +10,7 @@ terraform {
 
 provider "aws" {
   region  = var.region
-  profile = "Moroni"
+  # profile = "Moroni"
 
   default_tags {
     tags = var.tags

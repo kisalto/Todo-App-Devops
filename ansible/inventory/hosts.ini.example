@@ -1,0 +1,10 @@
+# Gerado a partir dos outputs do Terraform (ver README). Não versionar o hosts.ini real.
+[app]
+vm-app ansible_host=203.0.113.10
+
+[db]
+vm-db ansible_host=203.0.113.20 private_ip=10.0.1.25
+
+[all:vars]
+ansible_user=ubuntu
+ansible_ssh_private_key_file=~/.ssh/todoapp-key.pem
